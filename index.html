@@ -70,7 +70,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 <div id="head"><div id="km" class="txt">Chargement de la carte…</div><button id="clr" hidden>Effacer</button></div>
 <div id="ab" role="group" aria-label="Point à placer" hidden><button id="pa"></button><button id="pb"></button></div><div id="what"></div><div id="stats"></div><canvas id="prof" hidden aria-hidden="true"></canvas><div id="pos"></div><button id="go" hidden></button>
 </section>
-<a id="att" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© OpenStreetMap</a>
+<a id="att" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>OpenFreeMap © OpenMapTiles © OpenStreetMap</a>
 <dialog id="dlg" aria-label="Étapes et services"><div id="dhead"><div id="tabs" role="tablist">
 <button role="tab" data-t="et">Étapes</button><button role="tab" data-t="sv">Services</button><button role="tab" data-t="ai">Aide</button></div><button id="x">Fermer</button></div><div id="list"></div></dialog>
 <script src="data.js"></script>
@@ -133,23 +133,53 @@ const inCor=(x,y)=>{if(x<COR.x0||x>COR.x1||y<COR.y0||y>COR.y1)return false;const
   for(let i=0,j=a.length-2;i<a.length;j=i,i+=2)if((a[i+1]>y)!=(a[j+1]>y)&&x<(a[j]-a[i])*(y-a[i+1])/(a[j+1]-a[i+1])+a[i])c=!c;return c};
 const away=()=>!!V&&(V.x<0||V.y<0||V.x>D.size[0]||V.y>D.size[1]);
 function lost(){net=false;if(away()){fit(0,TOTAL);save()}BV=null;ui();draw()}
-function dark(im){ // version sombre de la tuile : luminosité inversée, teintes gardées mais atténuées
-  const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');g.drawImage(im,0,0);
-  g.globalCompositeOperation='difference';g.fillStyle='#fff';g.fillRect(0,0,256,256);
-  g.globalCompositeOperation='color';g.drawImage(im,0,0);
-  g.globalCompositeOperation='saturation';g.globalAlpha=.5;g.fillStyle='#000';g.fillRect(0,0,256,256);return c}
+// Tuiles vectorielles OpenFreeMap, décodées ici et dessinées avec les mêmes couleurs que la carte du sentier
+function mvt(buf){
+  const b=new Uint8Array(buf),td=new TextDecoder(),dv=new DataView(buf);let p=0;
+  const u=()=>{let v=0,m=1,c;do{c=b[p++];v+=(c&127)*m;m*=128}while(c&128);return v};
+  const each=(end,f)=>{while(p<end){const t=u(),w=t&7,q=w==2?u():0,s=p;f(t>>3,w,q);if(w==2)p=s+q;else if(p==s){if(w==0)u();else p+=w==5?4:8}}};
+  const G={},LB=[],g=k=>G[k]||(G[k]=new Path2D());
+  each(b.length,(n,w,len)=>{if(n!=3)return;let name='',ext=4096;const F=[],K=[],Vv=[];
+    each(p+len,(n,w,len)=>{
+      if(n==1)name=td.decode(b.subarray(p,p+len));else if(n==2)F.push(p,p+len);else if(n==3)K.push(td.decode(b.subarray(p,p+len)));else if(n==5)ext=u();
+      else if(n==4){let v=null;each(p+len,(n,w,len)=>{if(n==1)v=td.decode(b.subarray(p,p+len));else if(n==2)v=dv.getFloat32(p,true);else if(n==3)v=dv.getFloat64(p,true);else{v=u();if(n==6)v=v%2?-(v+1)/2:v/2}});Vv.push(v)}});
+    if(!/^(water|landcover|landuse|waterway|transportation|boundary|place)$/.test(name))return;const sv=p,e=1/ext;
+    for(let i=0;i<F.length;i+=2){p=F[i];let type=0,gs=0,ge=0;const a={};
+      each(F[i+1],(n,w,len)=>{if(n==3)type=u();else if(n==2)for(const end=p+len;p<end;){const k=u();a[K[k]]=Vv[u()]}else if(n==4){gs=p;ge=p+len}});
+      const c=a.class;let k='';
+      if(name=='water')k='water';else if(name=='landcover')k=c=='wood'?'wood':c=='ice'?'rock':c=='sand'?'sand':'';else if(name=='landuse')k=c=='residential'?'town':'';
+      else if(name=='waterway')k=a.brunnel=='tunnel'?'':'river';
+      else if(name=='transportation')k=type!=2?'':/^(motorway|trunk|primary)$/.test(c)?'A':/^(secondary|tertiary)$/.test(c)?'B':/^(minor|service)$/.test(c)?'C':/^(path|track)$/.test(c)?'path':c=='rail'?'rail':'';
+      else if(name=='boundary')k=a.admin_level<=4&&!a.maritime?'limit':'';else k='place';
+      if(!k)continue;p=gs;let x=0,y=0;const P2=k=='place'?null:g(k);
+      while(p<ge){const q=u(),op=q&7;for(let m=q>>3;m--;){if(op==7){P2&&P2.closePath();continue}let d=u();x+=d%2?-(d+1)/2:d/2;d=u();y+=d%2?-(d+1)/2:d/2;
+        if(!P2){LB.push({n:a['name:fr']||a['name:latin']||a.name||'',c,r:a.rank||20,x:x*e,y:y*e})}else if(op==1)P2.moveTo(x*e,y*e);else P2.lineTo(x*e,y*e)}}}
+    p=sv});
+  return{G,LB}}
+let src=null;const source=()=>src||(src=fetch('https://tiles.openfreemap.org/planet',{signal:AbortSignal.timeout(15000)}).then(q=>{if(!q.ok)throw 0;return q.json()}).then(j=>j.tiles[0]).catch(e=>{src=null;throw e}));
 function tile(z,x,y){const k=z+'/'+x+'/'+y;let t=TL.get(k);if(t){TL.delete(k);TL.set(k,t);return t}
-  if(busy||!net)return null;t={im:new Image(),ok:false};TL.set(k,t);if(TL.size>160)TL.delete(TL.keys().next().value);
-  t.im.onload=()=>{t.ok=true;bad=0;clearTimeout(tt);tt=setTimeout(()=>{BV=null;draw()},120)};
-  t.im.onerror=()=>{TL.delete(k);if(++bad>=4&&net)lost()};t.im.src='https://tile.openstreetmap.org/'+k+'.png';return t}
-function tiles(g){shown=false;if(!net)return;
-  const z=Math.max(2,Math.min(19,Math.round(17+Math.log2(V.s)+(R>1?.5:0)))),u=256*2**(17-z),n=2**z;
-  const x0=Math.floor((box[0]+OX)/u),x1=Math.floor((box[2]+OX)/u),y0=Math.max(0,Math.floor((box[1]+OY)/u)),y1=Math.min(n-1,Math.floor((box[3]+OY)/u));
-  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){if(x<0||x>=n)continue;const X=x*u-OX,Y=y*u-OY;let out=false;
-    for(let i=0;i<9&&!out;i++)out=!inCor(X+u*(i%3)/2,Y+u*(i/3|0)/2);if(!out)continue;
-    shown=true;let t=tile(z,x,y),f=1,sx=0,sy=0,a=z,b=x,c=y;
-    while(!(t&&t.ok)&&f<16&&a>2){sx=(b&1)*.5+sx/2;sy=(c&1)*.5+sy/2;f*=2;a--;b>>=1;c>>=1;t=TL.get(a+'/'+b+'/'+c)} // en attendant : tuile parente déjà reçue
-    if(t&&t.ok){const im=S.sun?t.im:(t.dk||(t.dk=dark(t.im))),e=.6/V.s/R;g.drawImage(im,sx*256,sy*256,256/f,256/f,X,Y,u+e,u+e)}}}
+  if(busy||!net)return null;t={z,x,y,ok:false};TL.set(k,t);if(TL.size>60)TL.delete(TL.keys().next().value);
+  source().then(s=>fetch(s.replace('{z}',z).replace('{x}',x).replace('{y}',y),{signal:AbortSignal.timeout(20000)})).then(q=>{if(!q.ok)throw 0;return q.arrayBuffer()})
+   .then(q=>{Object.assign(t,mvt(q),{ok:true});bad=0;clearTimeout(tt);tt=setTimeout(()=>{BV=null;draw()},150)})
+   .catch(()=>{TL.delete(k);if(++bad>=3&&net)lost()});return t}
+let OL=[]; // noms de lieux des tuiles visibles
+function tiles(g,m){shown=false;OL=[];if(!net)return;
+  const z=Math.max(0,Math.min(14,Math.round(16+Math.log2(V.s)))),u=256*2**(17-z),n=2**z,now=[],old=new Map();
+  const x0=Math.max(0,Math.floor((box[0]+OX)/u)),x1=Math.min(n-1,Math.floor((box[2]+OX)/u)),y0=Math.max(0,Math.floor((box[1]+OY)/u)),y1=Math.min(n-1,Math.floor((box[3]+OY)/u));
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){const X=x*u-OX,Y=y*u-OY;let out=false;
+    for(let i=0;i<25&&!out;i++)out=!inCor(X+u*(i%5)/4,Y+u*(i/5|0)/4);if(!out)continue;
+    shown=true;const t=tile(z,x,y);if(t&&t.ok){now.push(t);continue}
+    for(let a=1;a<6;a++){const k=(z-a)+'/'+(x>>a)+'/'+(y>>a),q=TL.get(k);if(q&&q.ok){old.set(k,q);break}}} // en attendant : tuile plus large déjà reçue
+  const k=V.s*R,cx0=base.width/2-V.x*k,cy0=base.height/2-V.y*k,rw=m<5?6:m<15?4:m<40?2.6:m<150?1.8:1;
+  for(const set of[[...old.values()].sort((a,b)=>a.z-b.z),now]){
+    const on=(key,f)=>{for(const t of set){const q=t.G[key];if(!q)continue;const w=256*2**(17-t.z);g.setTransform(k*w,0,0,k*w,(t.x*w-OX)*k+cx0,(t.y*w-OY)*k+cy0);f(q,1/(V.s*w))}};
+    for(const t of set){const w=256*2**(17-t.z);g.setTransform(k*w,0,0,k*w,(t.x*w-OX)*k+cx0,(t.y*w-OY)*k+cy0);g.fillStyle=C.land;const e=.6/(k*w);g.fillRect(-e,-e,1+2*e,1+2*e)}
+    const fl=(key,c)=>on(key,q=>{g.fillStyle=c;g.fill(q,'evenodd')}),st=(key,c,px,d)=>on(key,(q,s)=>{g.strokeStyle=c;g.lineWidth=px*s;g.setLineDash(d?d.map(v=>v*s):[]);g.stroke(q)});
+    fl('wood',C.wood);fl('town',C.town);fl('sand',C.sand);fl('rock',C.rock);st('river',C.stream,m<8?1.8:.9);fl('water',C.sea);
+    st('limit',C.dim,1.2,[6,4]);if(m<9)st('path',C.path,1,[3,3]);if(m<40)st('rail',C.dim,1.2);
+    if(m<22){if(m<15)st('C',C.casing,rw*.7+1.6);st('C',C.C,rw*.7)}if(m<150){if(m<15)st('B',C.casing,rw*.85+1.6);st('B',C.B,rw*.85)}if(m<15)st('A',C.casing,rw+1.6);st('A',C.A,rw);g.setLineDash([]);
+    for(const t of set){const w=256*2**(17-t.z);for(const l of t.LB)if(l.x>=0&&l.x<1&&l.y>=0&&l.y<1)OL.push([(t.x+l.x)*w-OX,(t.y+l.y)*w-OY,l])}}
+  g.setTransform(k,0,0,k,cx0,cy0)}
 addEventListener('offline',lost);addEventListener('online',()=>{net=true;bad=0;BV=null;ui();draw()});
 const minS=()=>net?2**-14:Math.min(W/D.size[0],H/D.size[1])*.8,maxS=1.6;
 function clampV(){if(net){V.s=Math.max(minS(),Math.min(maxS,V.s));V.x=Math.max(-OX,Math.min(WORLD-OX,V.x));V.y=Math.max(-OY,Math.min(WORLD-OY,V.y));return}
@@ -163,7 +193,7 @@ function render(){
   g.setTransform(k,0,0,k,base.width/2-V.x*k,base.height/2-V.y*k);g.lineJoin=g.lineCap='round';
   const fill=(n,c)=>{path(g,L[n],1);g.fillStyle=c;g.fill('evenodd')};
   const line=(n,c,px,dash)=>{path(g,L[n]);g.strokeStyle=c;g.lineWidth=px/s;g.setLineDash(dash?dash.map(d=>d/s):[]);g.stroke()};
-  tiles(g);fill('cor',C.sea);fill('land',C.land);fill('wood',C.wood);
+  tiles(g,m);fill('cor',C.sea);fill('land',C.land);fill('wood',C.wood);
   if(m<30){fill('wet',C.wet);fill('rock',C.rock);fill('town',C.town)}fill('sand',C.sand);
   if(shade.naturalWidth){g.globalCompositeOperation='multiply';g.globalAlpha=C.shade;g.drawImage(shade,0,0,D.size[0],D.size[1]);g.globalAlpha=1;g.globalCompositeOperation='source-over'}
   if(m<13)line('c10',C.c10,.8);if(m<45)line('c50',C.c50,m<13?1.2:.7);
@@ -201,6 +231,9 @@ function render(){
     else if(POI[p[0]]&&(m<5||(m<9&&!/parking|bus|gue|source/.test(p[0])))){
       if(free(x-4,y-4,8,8)){g.beginPath();g.arc(x,y,4,0,7);g.fillStyle=C.poi;g.fill();g.lineWidth=1.5;g.strokeStyle=C.halo;g.stroke();
         const nm=m<3.2&&n&&!/parking|bus|gue/.test(p[0])?n:POI[p[0]];text(nm,x,y+13,11,C.poi)}}}
+  const RK={country:0,state:2,city:1,town:3,village:4},LIM={country:1e9,state:3000,city:3000,town:250,village:45};
+  for(const[x,y,l]of OL.sort((a,b)=>(RK[a[2].c]??5)-(RK[b[2].c]??5)||a[2].r-b[2].r)){if(!l.n||m>(LIM[l.c]??14)||l.c=='country'&&m<400||l.c=='state'&&m<300||inCor(x,y))continue;const a=X(x),b=Y(y);
+    if(a>0&&b>0&&a<w&&b<h)text(l.n,a,b,l.c=='country'||l.c=='city'?15:l.c=='town'?14:12,l.c=='state'?C.dim:C.txt)}
   if(m<14)for(const c of D.cl){if(c[0]<box[0]||c[0]>box[2]||c[1]<box[1]||c[1]>box[3])continue;const x=X(c[0]),y=Y(c[1]);if(!free(x-12,y-8,24,16))continue;
     g.save();g.translate(x,y);g.rotate(c[3]/100);g.font='500 10px '+F;g.lineWidth=3;g.strokeStyle=C.land;g.strokeText(c[2],0,0);g.fillStyle=C.cl;g.fillText(c[2],0,0);g.restore()}
 }
@@ -338,7 +371,7 @@ function list(t){document.querySelectorAll('#tabs button').forEach(b=>b.setAttri
 <h2>Économiser la batterie</h2><p>Le GPS s’allume seulement quand tu appuies sur la cible et se coupe dès que la position est bonne (45 secondes au plus). L’écran sombre consomme moins sur un écran OLED ; le bouton soleil donne une carte claire pour le plein jour. Mode avion possible : le GPS continue de marcher.</p>
 <h2>Installer sur iPhone</h2><p>Ouvre l’adresse de l’app dans Safari, puis Partager, puis « Sur l’écran d’accueil ». Ouvre-la une fois avec du réseau avant de partir.</p>
 <h2>Limites</h2><p>Hors réseau, la carte couvre environ 4,5 km de chaque côté du tracé. Au-delà, elle se charge en ligne quand il y a du réseau et n’est pas conservée. Le sentier n’est pas balisé et l’altitude vient d’un modèle de terrain : dénivelés et durées sont des estimations. Emporte une carte papier et une boussole. Urgence au Royaume-Uni : 999 ou 112.</p>
-<p>Carte et tracé © les contributeurs d’<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> (ODbL). Relief : Terrain Tiles (Mapzen, AWS).</p>`;
+<p>Carte et tracé © les contributeurs d’<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> (ODbL). Relief : Terrain Tiles (Mapzen, AWS). Carte en ligne hors du couloir : OpenFreeMap © OpenMapTiles.</p>`;
   $('dlg').scrollTop=0}
 $('menu').onclick=()=>{list('et');$('dlg').showModal()};$('x').onclick=()=>$('dlg').close();
 $('dlg').onclick=e=>{if(e.target==$('dlg'))$('dlg').close()};
