@@ -133,9 +133,11 @@ const inCor=(x,y)=>{if(x<COR.x0||x>COR.x1||y<COR.y0||y>COR.y1)return false;const
   for(let i=0,j=a.length-2;i<a.length;j=i,i+=2)if((a[i+1]>y)!=(a[j+1]>y)&&x<(a[j]-a[i])*(y-a[i+1])/(a[j+1]-a[i+1])+a[i])c=!c;return c};
 const away=()=>!!V&&(V.x<0||V.y<0||V.x>D.size[0]||V.y>D.size[1]);
 function lost(){net=false;if(away()){fit(0,TOTAL);save()}BV=null;ui();draw()}
-function dark(im){ // version sombre de la tuile : gris, inversée, assombrie
+function dark(im){ // version sombre de la tuile : luminosité inversée, teintes gardées mais atténuées
   const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');g.drawImage(im,0,0);
-  for(const[o,f]of[['saturation','#000'],['difference','#fff'],['multiply','#8c9a98']]){g.globalCompositeOperation=o;g.fillStyle=f;g.fillRect(0,0,256,256)}return c}
+  g.globalCompositeOperation='difference';g.fillStyle='#fff';g.fillRect(0,0,256,256);
+  g.globalCompositeOperation='color';g.drawImage(im,0,0);
+  g.globalCompositeOperation='saturation';g.globalAlpha=.5;g.fillStyle='#000';g.fillRect(0,0,256,256);return c}
 function tile(z,x,y){const k=z+'/'+x+'/'+y;let t=TL.get(k);if(t){TL.delete(k);TL.set(k,t);return t}
   if(busy||!net)return null;t={im:new Image(),ok:false};TL.set(k,t);if(TL.size>160)TL.delete(TL.keys().next().value);
   t.im.onload=()=>{t.ok=true;bad=0;clearTimeout(tt);tt=setTimeout(()=>{BV=null;draw()},120)};
@@ -319,7 +321,7 @@ function hav(la,lo,a,b){const r=Math.PI/180,h=Math.sin((a-la)*r/2)**2+Math.cos(l
 function far(la,lo){let m=1e9,s=0;for(let i=0;i<N;i+=4){const d=hav(la,lo,...ll(T[2*i],T[2*i+1]));if(d<m){m=d;s=cum[i]}}return{s,off:m}}
 function showMe(){V={x:S.me.x,y:S.me.y,s:.05};V.y+=ph/2/V.s;S.v=V}
 $('go').onclick=()=>{note='';if(away())fit(0,TOTAL);else showMe();ui();draw()};
-document.addEventListener('visibilitychange',()=>{if(document.hidden){if(wid!=null)stopGPS()}else{ui();draw()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(wid!=null)stopGPS()}else{if(navigator.onLine&&!net){net=true;bad=0;BV=null}ui();draw()}});
 /* ---------- boutons et listes ---------- */
 $('mMe').onclick=()=>{S.mode='me';note='';ui();draw()};$('mAB').onclick=()=>{S.mode='ab';note='';ui();draw()};
 $('pa').onclick=()=>{S.cur='a';ui();draw()};$('pb').onclick=()=>{S.cur='b';ui();draw()};
