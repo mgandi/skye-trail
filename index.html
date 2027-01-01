@@ -14,8 +14,8 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <style>
-:root{--bg:#000;--card:#0b0d0e;--ink:#f2f4f2;--dim:#a3aca8;--line:#2a3030;--hit:#ff5fa8;--me:#4db5ff;color-scheme:dark}
-:root.sun{--bg:#fff;--card:#fff;--ink:#10181a;--dim:#4c585a;--line:#c9d1d0;--hit:#c20f63;--me:#0067c5;color-scheme:light}
+:root{--bg:#000;--card:#0b0d0e;--ink:#f2f4f2;--dim:#a3aca8;--line:#2a3030;--hit:#ff5fa8;--me:#4db5ff;--sel:#ffd23d;color-scheme:dark}
+:root.sun{--bg:#fff;--card:#fff;--ink:#10181a;--dim:#4c585a;--line:#c9d1d0;--hit:#c20f63;--me:#0067c5;--sel:#3a12d6;color-scheme:light}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.35 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none;overscroll-behavior:none}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;touch-action:manipulation}
@@ -35,6 +35,11 @@ button:focus-visible{outline:3px solid var(--me);outline-offset:2px}
 #clr{min-height:44px;min-width:44px;color:var(--dim);font-weight:600;text-align:right;font-size:15px}
 #what{font-size:15px}#stats{display:flex;flex-wrap:wrap;gap:2px 16px;margin-top:4px;font-size:15px;font-variant-numeric:tabular-nums}
 #stats b{font-weight:700}#pos{font-size:14px;color:var(--dim);margin-top:6px}
+#ab{display:flex;gap:8px;margin:6px 0}#ab[hidden],#go[hidden],#att[hidden]{display:none}
+#ab button{flex:1;min-height:46px;padding:4px 10px;border:2px solid var(--line);border-radius:10px;text-align:left;font-size:14px;line-height:1.2;color:var(--dim)}
+#ab b{color:var(--ink)}#ab [aria-pressed=true]{border-color:var(--sel);color:var(--ink)}
+#go{display:block;width:100%;min-height:46px;margin-top:8px;border-radius:10px;border:1px solid var(--line);font-weight:600;color:var(--me)}
+#att{position:fixed;right:calc(env(safe-area-inset-right) + 6px);font-size:13px;padding:2px 6px;background:var(--card);color:var(--dim);border-radius:5px;text-decoration:none}
 #prof{width:100%;height:58px;display:block;margin-top:6px}
 #prof[hidden]{display:none}
 dialog{border:0;padding:0;margin:0;width:100%;max-width:520px;height:100%;max-height:100%;background:var(--card);color:var(--ink);margin-left:auto}
@@ -63,8 +68,9 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 </div>
 <section id="panel" aria-live="polite">
 <div id="head"><div id="km" class="txt">Chargement de la carte…</div><button id="clr" hidden>Effacer</button></div>
-<div id="what"></div><div id="stats"></div><canvas id="prof" hidden aria-hidden="true"></canvas><div id="pos"></div>
+<div id="ab" role="group" aria-label="Point à placer" hidden><button id="pa"></button><button id="pb"></button></div><div id="what"></div><div id="stats"></div><canvas id="prof" hidden aria-hidden="true"></canvas><div id="pos"></div><button id="go" hidden></button>
 </section>
+<a id="att" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© OpenStreetMap</a>
 <dialog id="dlg" aria-label="Étapes et services"><div id="dhead"><div id="tabs" role="tablist">
 <button role="tab" data-t="et">Étapes</button><button role="tab" data-t="sv">Services</button><button role="tab" data-t="ai">Aide</button></div><button id="x">Fermer</button></div><div id="list"></div></dialog>
 <script src="data.js"></script>
@@ -106,7 +112,7 @@ function climb(a,b){ // de a vers b, dans le sens de marche
   for(let i=1;i<=n;i++){const v=alt(a+(b-a)*i/n);if(v-r>=1.5){u+=v-r;r=v}else if(r-v>=1.5){d+=r-v;r=v}}
   return[u,d]}
 /* ---------- état ---------- */
-const KEY='skye1';let S={mode:'me',p:null,a:null,b:null,me:null,sun:false,v:null};
+const KEY='skye1';let S={mode:'me',p:null,a:null,b:null,cur:'a',me:null,sun:false,v:null};
 try{S=Object.assign(S,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const nf=(v,d=0)=>v.toLocaleString('fr-FR',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -121,8 +127,31 @@ const PAL={
 const cv=$('map'),cx=cv.getContext('2d',{alpha:false}),base=document.createElement('canvas'),bx=base.getContext('2d',{alpha:false});
 let W=0,H=0,R=1,V=S.v,BV=null,C=PAL.eco;const M=.3; // marge de rendu autour de l'écran
 const shade=new Image();shade.onload=()=>{BV=null;draw()};
-const minS=()=>Math.min(W/D.size[0],H/D.size[1])*.8,maxS=1.6;
-function clampV(){V.s=Math.max(minS(),Math.min(maxS,V.s));V.x=Math.max(0,Math.min(D.size[0],V.x));V.y=Math.max(0,Math.min(D.size[1],V.y))}
+/* ---------- cartes en ligne : seulement hors du couloir enregistré, et seulement avec du réseau ---------- */
+let net=navigator.onLine,bad=0,tt=0,shown=false;const TL=new Map(),COR=L.cor[0];
+const inCor=(x,y)=>{if(x<COR.x0||x>COR.x1||y<COR.y0||y>COR.y1)return false;const a=COR.a;let c=false;
+  for(let i=0,j=a.length-2;i<a.length;j=i,i+=2)if((a[i+1]>y)!=(a[j+1]>y)&&x<(a[j]-a[i])*(y-a[i+1])/(a[j+1]-a[i+1])+a[i])c=!c;return c};
+const away=()=>!!V&&(V.x<0||V.y<0||V.x>D.size[0]||V.y>D.size[1]);
+function lost(){net=false;if(away()){fit(0,TOTAL);save()}BV=null;ui();draw()}
+function dark(im){ // version sombre de la tuile : gris, inversée, assombrie
+  const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');g.drawImage(im,0,0);
+  for(const[o,f]of[['saturation','#000'],['difference','#fff'],['multiply','#8c9a98']]){g.globalCompositeOperation=o;g.fillStyle=f;g.fillRect(0,0,256,256)}return c}
+function tile(z,x,y){const k=z+'/'+x+'/'+y;let t=TL.get(k);if(t){TL.delete(k);TL.set(k,t);return t}
+  if(busy||!net)return null;t={im:new Image(),ok:false};TL.set(k,t);if(TL.size>160)TL.delete(TL.keys().next().value);
+  t.im.onload=()=>{t.ok=true;bad=0;clearTimeout(tt);tt=setTimeout(()=>{BV=null;draw()},120)};
+  t.im.onerror=()=>{TL.delete(k);if(++bad>=4&&net)lost()};t.im.src='https://tile.openstreetmap.org/'+k+'.png';return t}
+function tiles(g){shown=false;if(!net)return;
+  const z=Math.max(2,Math.min(19,Math.round(17+Math.log2(V.s)+(R>1?.5:0)))),u=256*2**(17-z),n=2**z;
+  const x0=Math.floor((box[0]+OX)/u),x1=Math.floor((box[2]+OX)/u),y0=Math.max(0,Math.floor((box[1]+OY)/u)),y1=Math.min(n-1,Math.floor((box[3]+OY)/u));
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){if(x<0||x>=n)continue;const X=x*u-OX,Y=y*u-OY;let out=false;
+    for(let i=0;i<9&&!out;i++)out=!inCor(X+u*(i%3)/2,Y+u*(i/3|0)/2);if(!out)continue;
+    shown=true;let t=tile(z,x,y),f=1,sx=0,sy=0,a=z,b=x,c=y;
+    while(!(t&&t.ok)&&f<16&&a>2){sx=(b&1)*.5+sx/2;sy=(c&1)*.5+sy/2;f*=2;a--;b>>=1;c>>=1;t=TL.get(a+'/'+b+'/'+c)} // en attendant : tuile parente déjà reçue
+    if(t&&t.ok){const im=S.sun?t.im:(t.dk||(t.dk=dark(t.im))),e=.6/V.s/R;g.drawImage(im,sx*256,sy*256,256/f,256/f,X,Y,u+e,u+e)}}}
+addEventListener('offline',lost);addEventListener('online',()=>{net=true;bad=0;BV=null;ui();draw()});
+const minS=()=>net?2**-14:Math.min(W/D.size[0],H/D.size[1])*.8,maxS=1.6;
+function clampV(){if(net){V.s=Math.max(minS(),Math.min(maxS,V.s));V.x=Math.max(-OX,Math.min(WORLD-OX,V.x));V.y=Math.max(-OY,Math.min(WORLD-OY,V.y));return}
+  V.s=Math.max(minS(),Math.min(maxS,V.s));V.x=Math.max(0,Math.min(D.size[0],V.x));V.y=Math.max(0,Math.min(D.size[1],V.y))}
 let box,MK=[];const pinAt=q=>pins().some(([k])=>Math.abs(S[k]-q)<1);const hit=f=>f.x1>=box[0]&&f.x0<=box[2]&&f.y1>=box[1]&&f.y0<=box[3];
 function path(g,fs,close){g.beginPath();for(const f of fs){if(!hit(f))continue;const a=f.a;g.moveTo(a[0],a[1]);for(let i=2;i<a.length;i+=2)g.lineTo(a[i],a[i+1]);if(close)g.closePath()}}
 function render(){
@@ -132,7 +161,7 @@ function render(){
   g.setTransform(k,0,0,k,base.width/2-V.x*k,base.height/2-V.y*k);g.lineJoin=g.lineCap='round';
   const fill=(n,c)=>{path(g,L[n],1);g.fillStyle=c;g.fill('evenodd')};
   const line=(n,c,px,dash)=>{path(g,L[n]);g.strokeStyle=c;g.lineWidth=px/s;g.setLineDash(dash?dash.map(d=>d/s):[]);g.stroke()};
-  fill('cor',C.sea);fill('land',C.land);fill('wood',C.wood);
+  tiles(g);fill('cor',C.sea);fill('land',C.land);fill('wood',C.wood);
   if(m<30){fill('wet',C.wet);fill('rock',C.rock);fill('town',C.town)}fill('sand',C.sand);
   if(shade.naturalWidth){g.globalCompositeOperation='multiply';g.globalAlpha=C.shade;g.drawImage(shade,0,0,D.size[0],D.size[1]);g.globalAlpha=1;g.globalCompositeOperation='source-over'}
   if(m<13)line('c10',C.c10,.8);if(m<45)line('c50',C.c50,m<13?1.2:.7);
@@ -153,9 +182,10 @@ function render(){
     g.lineWidth=3.2;g.strokeStyle=C.halo;g.strokeText(t,x,y);g.fillStyle=c;g.fillText(t,x,y);return true};
   // bornes kilométriques : la place est réservée ici, le dessin se fait par-dessus la sélection
   MK=[];const ks=m<9?1:m<28?2:m<60?5:10;
-  for(let i=ks;i*1000<TOTAL;i+=ks){const q=at(i*1000),x=X(q[0]),y=Y(q[1]);if(x<0||y<0||x>w||y>h)continue;if(free(x-11,y-11,22,22))MK.push([q[0],q[1],i])}
+  if(m<250)for(let i=ks;i*1000<TOTAL;i+=ks){const q=at(i*1000),x=X(q[0]),y=Y(q[1]);if(x<0||y<0||x>w||y>h)continue;if(free(x-11,y-11,22,22))MK.push([q[0],q[1],i])}
   // extrémités d'étapes
-  ST.forEach((q,i)=>{const p=at(q),x=X(p[0]),y=Y(p[1]);text(NAMES[i],x,y-(pinAt(q)?52:18),15,C.txt,'700')});
+  if(m>=250){const p=at(TOTAL/2);text('Skye Trail',X(p[0]),Y(p[1])-20,15,C.txt,'700')}
+  else ST.forEach((q,i)=>{const p=at(q),x=X(p[0]),y=Y(p[1]);text(NAMES[i],x,y-(pinAt(q)?52:18),15,C.txt,'700')});
   const rk=m>70?0:m>35?1:m>14?2:m>7?3:5;
   const vis=D.pts.filter(p=>p[1]>box[0]&&p[1]<box[2]&&p[2]>box[1]&&p[2]<box[3]&&p[4]<=rk).sort((a,b)=>a[4]-b[4]);
   const POI={auberge:'Auberge',hotel:'Hôtel',camping:'Camping',magasin:'Magasin',resto:'Resto',sante:'Santé',eau:'Eau',source:'Source',wc:'WC',parking:'P',bus:'Bus',gue:'Gué',abri:'Abri'};
@@ -188,16 +218,17 @@ function paint(){
   if(q){const a=Math.min(...q),b=Math.max(...q),pa=at(a),pb=at(b);g.beginPath();g.moveTo(X(pa[0]),Y(pa[1]));
     for(let i=pa[2]+1;i<=pb[2];i++)g.lineTo(X(T[2*i]),Y(T[2*i+1]));g.lineTo(X(pb[0]),Y(pb[1]));g.lineJoin=g.lineCap='round';
     g.strokeStyle=C.halo;g.lineWidth=8;g.stroke();g.strokeStyle=C.sel;g.lineWidth=5;g.stroke()}
-  for(const q of ST){const p=at(q),x=X(p[0]),y=Y(p[1]);g.beginPath();g.rect(x-5,y-5,10,10);g.fillStyle=C.trail;g.fill();g.lineWidth=2;g.strokeStyle=C.halo;g.stroke()}
+  if(mpu(V.y)/V.s<250)for(const q of ST){const p=at(q),x=X(p[0]),y=Y(p[1]);g.beginPath();g.rect(x-5,y-5,10,10);g.fillStyle=C.trail;g.fill();g.lineWidth=2;g.strokeStyle=C.halo;g.stroke()}
   g.textAlign='center';g.textBaseline='middle';g.font='700 11px system-ui';g.lineWidth=1.5;g.strokeStyle=C.trail;
   for(const q of MK){const x=X(q[0]),y=Y(q[1]);if(x<-9||y<-9||x>W+9||y>H+9)continue;g.beginPath();g.arc(x,y,10,0,7);g.fillStyle=C.halo;g.fill();g.stroke();g.fillStyle=C.txt;g.fillText(q[2],x,y+.5)}
   if(S.me){const x=X(S.me.x),y=Y(S.me.y),r=S.me.acc/mpu(S.me.y)*V.s;
-    if(S.me.off>25&&S.me.off<2e4){const p=at(S.me.s);g.beginPath();g.moveTo(x,y);g.lineTo(X(p[0]),Y(p[1]));g.setLineDash([4,5]);g.strokeStyle=C.me;g.lineWidth=2.5;g.stroke();g.setLineDash([])}
+    if(S.me.off>25){const p=at(!meOK()&&S.mode=='me'&&S.p!=null?S.p:S.me.s);g.beginPath();g.moveTo(x,y);g.lineTo(X(p[0]),Y(p[1]));g.setLineDash([4,5]);g.strokeStyle=C.me;g.lineWidth=2.5;g.stroke();g.setLineDash([])}
     if(r>10){g.beginPath();g.arc(x,y,r,0,7);g.globalAlpha=.16;g.fillStyle=C.me;g.fill();g.globalAlpha=1}
     g.beginPath();g.arc(x,y,8,0,7);g.fillStyle=C.me;g.fill();g.lineWidth=3;g.strokeStyle='#fff';g.stroke()}
   for(const [k,lab] of pins()){const p=at(S[k]),x=X(p[0]),y=Y(p[1]);
     g.beginPath();g.moveTo(x,y);g.lineTo(x-9,y-17);g.arc(x,y-25,13,Math.PI*.82,Math.PI*.18);g.closePath();g.fillStyle=C.sel;g.fill();g.lineWidth=2;g.strokeStyle=C.halo;g.stroke();
-    g.fillStyle=C.halo;g.textAlign='center';g.textBaseline='middle';if(lab){g.font='800 15px system-ui';g.fillText(lab,x,y-25)}else{g.beginPath();g.arc(x,y-25,4.5,0,7);g.fill()}}
+    g.fillStyle=C.halo;g.textAlign='center';g.textBaseline='middle';if(lab){if(k==S.cur){g.lineWidth=3;g.strokeStyle=C.txt;g.stroke()}g.font='800 15px system-ui';g.fillText(lab,x,y-25)}else{g.beginPath();g.arc(x,y-25,4.5,0,7);g.fill()}}
+  const at_=$('att');at_.hidden=!shown;at_.style.bottom=ph+6+'px';
   // échelle
   const t=mpu(V.y)/V.s*90,e=10**Math.floor(Math.log10(t)),n=(t/e>=5?5:t/e>=2?2:1)*e,px=n/(mpu(V.y)/V.s),sy=ph?H-ph-12:H-14,sx=ph?14:410;
   g.fillStyle=C.halo;g.globalAlpha=.7;g.fillRect(sx-5,sy-19,px+10,26);g.globalAlpha=1;g.strokeStyle=C.txt;g.lineWidth=2;g.beginPath();g.moveTo(sx,sy-4);g.lineTo(sx,sy);g.lineTo(sx+px,sy);g.lineTo(sx+px,sy-4);g.stroke();
@@ -209,25 +240,31 @@ const pins=()=>S.mode=='me'?(S.p!=null?[['p','']]:[]):[['a','A'],['b','B']].filt
 function ends(){if(S.mode=='me')return S.p!=null&&meOK()?[S.me.s,S.p]:null;return S.a!=null&&S.b!=null?[S.a,S.b]:null}
 const where=s=>{let i=0;while(i<6&&s>=ST[i+1])i++;return'km '+nf(s/1000,1)+', étape '+(i+1)};
 let ph=0,note='';
+function goBtn(){const f=S.me&&!meOK(),b=$('go');let t='';
+  if(away())t='Voir le sentier';else if(f&&net&&S.mode=='me')t='Voir ma position sur la carte';b.hidden=!t;b.textContent=t;
+  const r=$('panel').getBoundingClientRect();ph=r.width>=W-2?r.height:0}
 function ui(){
   $('mMe').setAttribute('aria-pressed',S.mode=='me');$('mAB').setAttribute('aria-pressed',S.mode!='me');
   const q=ends(),km=$('km'),me=S.mode=='me';let big='',what='',st='',txt=true;
   if(q){const[a,b]=q,d=Math.abs(b-a),[u,dn]=climb(a,b);big=dist(d);txt=false;
-    what=(me?'sur le tracé, de toi au point':'sur le tracé, de A à B')+(d>50?' (vers '+(b>a?'Broadford':'Rubha Hunish')+')':'');
+    what=(me?'sur le tracé, de toi au point':'sur le tracé, de A à B')+(d>50?' (vers '+(b>a?'Broadford':'Rubha Hunish')+')':'')+(me?'':'. Toucher le tracé déplace '+S.cur.toUpperCase()+'.');
     st=`<span>Montée <b>${nf(u)} m</b></span><span>Descente <b>${nf(dn)} m</b></span><span>Environ <b>${dur(d/3500+u/600)}</b></span>`;
     if(me&&S.me.off>50)st+=`<span>+ <b>${dist(S.me.off)}</b> à vol d’oiseau pour rejoindre le tracé</span>`}
   else if(me){
     if(!S.me){big=S.p!=null?'Point posé. Il manque ta position.':'Touche le tracé pour poser un point.';what=S.p!=null?'Appuie sur la cible en haut à droite. Point au '+where(S.p)+'.':'Appuie sur la cible pour te localiser.'}
-    else if(!meOK()){big='Tu es loin du sentier.';what='À '+dist(S.me.off)+' du tracé. Pour préparer, utilise « Entre 2 points ».'}
+    else if(!meOK()){txt=false;if(S.p!=null){const p=at(S.p);big=dist(hav(S.me.lat,S.me.lon,...ll(p[0],p[1])));what='à vol d’oiseau, de toi au point ('+where(S.p)+')'}
+      else{big=dist(S.me.off);what='à vol d’oiseau jusqu’au plus proche du tracé ('+where(S.me.s)+')'}
+      if(!net)what+='. Pas de réseau : je ne peux pas te montrer sur la carte à cette distance.'}
     else{let i=0;while(i<6&&S.me.s>=ST[i+1]-30)i++;big=dist(ST[i+1]-S.me.s);txt=false;const c=climb(S.me.s,ST[i+1]);
       what='jusqu’à '+NAMES[i+1]+' (fin d’étape '+(i+1)+'). Touche le tracé pour viser un autre point.';
       st=`<span>Montée <b>${nf(c[0])} m</b></span><span>Descente <b>${nf(c[1])} m</b></span><span>Tu es au <b>km ${nf(S.me.s/1000,1)}</b></span>`}}
-  else{big=S.a==null?'Touche le tracé pour poser A.':'Touche le tracé pour poser B.';what=S.a!=null?'A est au '+where(S.a)+'.':''}
+  else big='Touche le tracé pour poser '+S.cur.toUpperCase()+'.';
+  $('ab').hidden=me;if(!me)for(const k of['a','b']){const e=$('p'+k);e.setAttribute('aria-pressed',S.cur==k);e.innerHTML='<b>'+(k=='a'?'A départ':'B arrivée')+'</b><br>'+(S[k]==null?'à poser':'km '+nf(S[k]/1000,1))}
   km.textContent=big;km.className=txt?'txt':'';$('what').textContent=what;$('stats').innerHTML=st;$('clr').hidden=!pins().length;
   let p='';if(S.me){const a=Math.round((Date.now()-S.me.t)/6e4);p='Position '+(a<1?'à l’instant':a<60?'il y a '+a+' min':a<1440?'il y a '+Math.floor(a/60)+' h':'il y a plus d’un jour')+', précise à '+nf(S.me.acc)+' m · '+S.me.lat.toFixed(5)+',\u00a0'+S.me.lon.toFixed(5)}
   $('pos').textContent=note||p;$('pos').hidden=!(note||p);
   const pc=$('prof');pc.hidden=!q||Math.abs(q[1]-q[0])<100;if(!pc.hidden)profile(pc,q[0],q[1]);
-  const r=$('panel').getBoundingClientRect();ph=r.width>=W-2?r.height:0;save();
+  goBtn();save();
 }
 function profile(c,a,b){const w=c.clientWidth,h=58,g=c.getContext('2d');c.width=w*R;c.height=h*R;g.scale(R,R);
   const n=Math.min(w,300),v=[];for(let i=0;i<=n;i++)v.push(alt(a+(b-a)*i/n));
@@ -235,8 +272,8 @@ function profile(c,a,b){const w=c.clientWidth,h=58,g=c.getContext('2d');c.width=
   g.beginPath();g.moveTo(0,h);v.forEach((q,i)=>g.lineTo(i/n*w,yy(q)));g.lineTo(w,h);g.closePath();g.fillStyle=C.sel;g.globalAlpha=.25;g.fill();g.globalAlpha=1;
   g.beginPath();v.forEach((q,i)=>g.lineTo(i/n*w,yy(q)));g.strokeStyle=C.sel;g.lineWidth=2;g.stroke();
   g.fillStyle=C.txt;g.font='600 12px system-ui';g.textBaseline='top';g.fillText('max '+nf(hi)+' m, min '+nf(lo)+' m',0,0)}
-function put(s){if(S.mode=='me')S.p=s;else if(S.a==null)S.a=s;else S.b=s}
-function tap(x,y){const u=V.x+(x-W/2)/V.s,v=V.y+(y-H/2)/V.s,r=snap(u,v);put(r.s);
+function put(s){if(S.mode=='me')S.p=s;else{S[S.cur]=s;const o=S.cur=='a'?'b':'a';if(S[o]==null)S.cur=o}}
+function tap(x,y){const u=V.x+(x-W/2)/V.s,v=V.y+(y-H/2)/V.s,r=snap(u,v);if(r.off>5000){note='Trop loin du sentier pour poser un point.';ui();return draw()}put(r.s);
   note=r.off>Math.max(60,30*mpu(v)/V.s)?'Endroit touché à '+dist(r.off)+' du tracé : point posé au plus proche.':'';ui();draw()}
 /* ---------- gestes : un rendu complet seulement quand le doigt se lève ---------- */
 const P=new Map();let g0=null,drag=null;
@@ -253,12 +290,12 @@ cv.addEventListener('pointermove',e=>{const o=P.get(e.pointerId);if(!o)return;co
     zoomAt((o[0]+q[0])/2,(o[1]+q[1])/2,d0>5?d1/d0:1);V.x-=(n[0]-o[0])/2/V.s;V.y-=(n[1]-o[1])/2/V.s}
   P.set(e.pointerId,n);draw()});
 const up=e=>{if(!P.delete(e.pointerId))return;if(P.size)return;busy=false;
-  if(e.type=='pointerup'&&g0&&!g0.mv&&e.timeStamp-g0.t<600&&!drag)tap(e.clientX,e.clientY);else draw();S.v=V;save()};
+  if(e.type=='pointerup'&&g0&&!g0.mv&&e.timeStamp-g0.t<600){if(drag&&S.mode!='me'){S.cur=drag.k;ui();draw()}else if(!drag)tap(e.clientX,e.clientY)}else draw();if(drag&&S.mode!='me'){S.cur=drag.k;ui()}S.v=V;goBtn();save()};
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 function zoomAt(x,y,f){const s=Math.max(minS(),Math.min(maxS,V.s*f)),u=V.x+(x-W/2)/V.s,v=V.y+(y-H/2)/V.s;V.s=s;V.x=u-(x-W/2)/s;V.y=v-(y-H/2)/s}
-let wt=0;cv.addEventListener('wheel',e=>{e.preventDefault();busy=true;zoomAt(e.clientX,e.clientY,Math.exp(-e.deltaY*(e.ctrlKey?.01:.002)));draw();clearTimeout(wt);wt=setTimeout(()=>{busy=false;S.v=V;save();draw()},160)},{passive:false});
+let wt=0;cv.addEventListener('wheel',e=>{e.preventDefault();busy=true;zoomAt(e.clientX,e.clientY,Math.exp(-e.deltaY*(e.ctrlKey?.01:.002)));draw();clearTimeout(wt);wt=setTimeout(()=>{busy=false;S.v=V;goBtn();save();draw()},160)},{passive:false});
 document.addEventListener('gesturestart',e=>e.preventDefault());
-const zb=f=>()=>{zoomAt(W/2,(H-ph)/2,f);S.v=V;save();draw()};$('zin').onclick=zb(1.8);$('zout').onclick=zb(1/1.8);
+const zb=f=>()=>{zoomAt(W/2,(H-ph)/2,f);S.v=V;goBtn();save();draw()};$('zin').onclick=zb(1.8);$('zout').onclick=zb(1/1.8);
 function fit(a,b){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(let i=0;i<N;i++)if(cum[i]>=a-1&&cum[i]<=b+1){x0=Math.min(x0,T[2*i]);x1=Math.max(x1,T[2*i]);y0=Math.min(y0,T[2*i+1]);y1=Math.max(y1,T[2*i+1])}
   const hh=H-ph-170,ww=W-130;V={s:Math.min(ww/(x1-x0+1),hh/(y1-y0+1),maxS),x:(x0+x1)/2,y:0};V.y=(y0+y1)/2+(ph-110)/2/V.s;V.x+=25/V.s;S.v=V}
 /* ---------- GPS : allumé à la demande, coupé dès que la position est bonne ---------- */
@@ -267,21 +304,26 @@ function stopGPS(m){if(wid!=null)navigator.geolocation.clearWatch(wid);wid=null;
 $('gps').onclick=()=>{
   if(wid!=null)return stopGPS();
   if(!navigator.geolocation)return stopGPS('Ce navigateur ne donne pas la position.');
+  if(navigator.onLine&&!net){net=true;bad=0}
   let best=null,first=true;$('gps').className='on';note='Recherche du GPS…';ui();
   wid=navigator.geolocation.watchPosition(r=>{const c=r.coords;if(best&&c.accuracy>best)return;best=c.accuracy;
     const[x,y]=toXY(c.latitude,c.longitude);S.me=Object.assign({x,y,lat:c.latitude,lon:c.longitude,acc:Math.round(c.accuracy),t:Date.now()},snap(x,y));
-    if(S.me.off>=5000)S.me.off=far(c.latitude,c.longitude);
-    if(first&&meOK()){V.s=Math.max(V.s,.12);V.x=x;V.y=y+ph/2/V.s;S.v=V}first=false;
+    if(S.me.off>=5000)Object.assign(S.me,far(c.latitude,c.longitude));
+    if(first&&meOK()){V.s=Math.max(V.s,.12);V.x=x;V.y=y+ph/2/V.s;S.v=V}else if(first&&net)showMe();first=false;
     if(c.accuracy<=12)stopGPS();else{note='Affinage du GPS, précision '+Math.round(c.accuracy)+' m…';ui();draw()}},
    e=>{stopGPS(e.code==1?'Accès à la position refusé. Installe l’app (voir Aide) et autorise la position.':best?'':'Pas de signal GPS. Réessaie à ciel ouvert.')},
    {enableHighAccuracy:true,maximumAge:0,timeout:45000});
   to=setTimeout(()=>stopGPS(best?'':'Pas de signal GPS. Réessaie à ciel ouvert.'),45000)};
-function far(la,lo){const r=Math.PI/180,f=(a,b)=>{const h=Math.sin((a-la)*r/2)**2+Math.cos(la*r)*Math.cos(a*r)*Math.sin((b-lo)*r/2)**2;return 12742017.6*Math.asin(Math.sqrt(h))};
-  let m=1e9;for(const s of ST){const p=at(s),lon=(p[0]+OX)/WORLD*360-180,lat=Math.atan(Math.sinh(Math.PI*(1-2*(p[1]+OY)/WORLD)))/r;m=Math.min(m,f(lat,lon))}return m}
+const ll=(x,y)=>[Math.atan(Math.sinh(Math.PI*(1-2*(y+OY)/WORLD)))*180/Math.PI,(x+OX)/WORLD*360-180];
+function hav(la,lo,a,b){const r=Math.PI/180,h=Math.sin((a-la)*r/2)**2+Math.cos(la*r)*Math.cos(a*r)*Math.sin((b-lo)*r/2)**2;return 12742017.6*Math.asin(Math.sqrt(h))}
+function far(la,lo){let m=1e9,s=0;for(let i=0;i<N;i+=4){const d=hav(la,lo,...ll(T[2*i],T[2*i+1]));if(d<m){m=d;s=cum[i]}}return{s,off:m}}
+function showMe(){V={x:S.me.x,y:S.me.y,s:.05};V.y+=ph/2/V.s;S.v=V}
+$('go').onclick=()=>{note='';if(away())fit(0,TOTAL);else showMe();ui();draw()};
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(wid!=null)stopGPS()}else{ui();draw()}});
 /* ---------- boutons et listes ---------- */
 $('mMe').onclick=()=>{S.mode='me';note='';ui();draw()};$('mAB').onclick=()=>{S.mode='ab';note='';ui();draw()};
-$('clr').onclick=()=>{if(S.mode=='me')S.p=null;else S.a=S.b=null;note='';ui();draw()};
+$('pa').onclick=()=>{S.cur='a';ui();draw()};$('pb').onclick=()=>{S.cur='b';ui();draw()};
+$('clr').onclick=()=>{if(S.mode=='me')S.p=null;else{S.a=S.b=null;S.cur='a'}note='';ui();draw()};
 function theme(){document.documentElement.className=S.sun?'sun':'';C=S.sun?PAL.sun:PAL.eco;document.querySelector('[name=theme-color]').content=S.sun?'#ffffff':'#000000';BV=null}
 $('theme').onclick=()=>{S.sun=!S.sun;theme();ui();draw()};
 const KIND={auberge:'Auberge',hotel:'Hébergement',camping:'Camping ou bivouac',magasin:'Magasin',resto:'Café, pub ou resto',sante:'Santé',eau:'Eau potable',abri:'Abri',wc:'Toilettes'};
@@ -290,24 +332,25 @@ const esc=t=>t.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');let off='';
 function list(t){document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t==t));const el=$('list');
   if(t=='et')el.innerHTML=NAMES.slice(0,7).map((n,i)=>{const c=climb(ST[i],ST[i+1]);return`<button class="row" data-i="${i}"><b>${i+1}. ${n} → ${NAMES[i+1]}</b><span>${dist(ST[i+1]-ST[i])}, montée ${nf(c[0])} m, descente ${nf(c[1])} m</span></button>`}).join('')+`<button class="row" data-i="all"><b>Tout le sentier</b><span>${dist(TOTAL)}</span></button>`;
   else if(t=='sv'){const m=meOK()?S.me.s:null;el.innerHTML=`<p>${m!=null?'Distances depuis ta dernière position, sur le tracé.':'Localise-toi pour voir les distances depuis ta position.'} Données OpenStreetMap : vérifie les ouvertures avant de compter dessus.</p>`+SV.map((p,i)=>`<button class="row" data-s="${i}"><b>${esc(p.n||KIND[p.k])}</b><span>${KIND[p.k]}, km ${nf(p.s/1000,1)}${p.off>50?', à '+dist(p.off)+' du tracé':''}${m!=null?', '+(p.s>=m?'devant toi ':'derrière toi ')+dist(Math.abs(p.s-m)):''}</span></button>`).join('')}
-  else el.innerHTML=`<p id="off">${off}</p><h2>Mesurer</h2><p><b>Depuis moi :</b> appuie sur la cible, puis touche le tracé. <b>Entre 2 points :</b> touche le tracé pour A, puis pour B. Une épingle se déplace en la faisant glisser.</p>
+  else el.innerHTML=`<p id="off">${off}</p><h2>Mesurer</h2><p><b>Depuis moi :</b> appuie sur la cible, puis touche le tracé. <b>Entre 2 points :</b> touche le tracé pour A, puis pour B. Pour changer un point ensuite, même après avoir choisi une étape, appuie sur « A départ » ou « B arrivée » puis touche le tracé, ou fais glisser l’épingle.</p>
 <h2>Économiser la batterie</h2><p>Le GPS s’allume seulement quand tu appuies sur la cible et se coupe dès que la position est bonne (45 secondes au plus). L’écran sombre consomme moins sur un écran OLED ; le bouton soleil donne une carte claire pour le plein jour. Mode avion possible : le GPS continue de marcher.</p>
 <h2>Installer sur iPhone</h2><p>Ouvre l’adresse de l’app dans Safari, puis Partager, puis « Sur l’écran d’accueil ». Ouvre-la une fois avec du réseau avant de partir.</p>
-<h2>Limites</h2><p>La carte couvre environ 4,5 km de chaque côté du tracé. Le sentier n’est pas balisé et l’altitude vient d’un modèle de terrain : dénivelés et durées sont des estimations. Emporte une carte papier et une boussole. Urgence au Royaume-Uni : 999 ou 112.</p>
+<h2>Limites</h2><p>Hors réseau, la carte couvre environ 4,5 km de chaque côté du tracé. Au-delà, elle se charge en ligne quand il y a du réseau et n’est pas conservée. Le sentier n’est pas balisé et l’altitude vient d’un modèle de terrain : dénivelés et durées sont des estimations. Emporte une carte papier et une boussole. Urgence au Royaume-Uni : 999 ou 112.</p>
 <p>Carte et tracé © les contributeurs d’<a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> (ODbL). Relief : Terrain Tiles (Mapzen, AWS).</p>`;
   $('dlg').scrollTop=0}
 $('menu').onclick=()=>{list('et');$('dlg').showModal()};$('x').onclick=()=>$('dlg').close();
 $('dlg').onclick=e=>{if(e.target==$('dlg'))$('dlg').close()};
 $('tabs').onclick=e=>{const t=e.target.dataset.t;if(t)list(t)};
 $('list').onclick=e=>{const r=e.target.closest('.row');if(!r)return;note='';
-  if(r.dataset.i){S.mode='ab';const i=+r.dataset.i;[S.a,S.b]=r.dataset.i=='all'?[0,TOTAL]:[ST[i],ST[i+1]];ui();fit(S.a,S.b)}
+  if(r.dataset.i){S.mode='ab';S.cur='a';const i=+r.dataset.i;[S.a,S.b]=r.dataset.i=='all'?[0,TOTAL]:[ST[i],ST[i+1]];ui();fit(S.a,S.b)}
   else{const p=SV[+r.dataset.s];put(p.s);ui();const q=at(p.s);V={x:q[0],y:q[1]+ph/2/.25,s:.25};S.v=V}
   $('dlg').close();draw()};
 /* ---------- démarrage ---------- */
 function size(){W=innerWidth;H=innerHeight;R=Math.min(2,devicePixelRatio||1);cv.width=W*R;cv.height=H*R;base.width=Math.round(W*(1+2*M)*R);base.height=Math.round(H*(1+2*M)*R);BV=null;ui();draw()}
-theme();size();if(!V){fit(0,TOTAL);draw()}addEventListener('resize',size);shade.src=D.shade;
+if(S.me&&S.me.off>=5000)Object.assign(S.me,far(S.me.lat,S.me.lon));
+theme();size();if(!V||(away()&&!net)){fit(0,TOTAL);ui();draw()}addEventListener('resize',size);shade.src=D.shade;
 off='Aperçu en ligne : le mode hors ligne s’active une fois l’app installée depuis son adresse.';
-if('serviceWorker'in navigator&&isSecureContext)navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{off='✓ Prête hors ligne : carte, tracé et calculs sont enregistrés sur cet appareil.';const o=$('off');if(o)o.textContent=off;navigator.storage?.persist?.()}).catch(()=>{});
+if('serviceWorker'in navigator&&isSecureContext){const had=navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had)location.reload()});navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{off='✓ Prête hors ligne : carte, tracé et calculs sont enregistrés sur cet appareil.';const o=$('off');if(o)o.textContent=off;navigator.storage?.persist?.()}).catch(()=>{})}
 window.__t={S,V:()=>V,setV:v=>{V=v;draw()},render,ST,TOTAL,at,snap,climb};
 }
 </script>
